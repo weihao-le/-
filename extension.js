@@ -59,7 +59,7 @@ function execCapture(exe, args, timeout = 15000) {
       resolve(result);
     };
     const timer = setTimeout(() => {
-      child.kill();
+      killProcessTree(child);
       finish({ code: -1, output, error: new Error('timeout') });
     }, timeout);
     child.stdout.on('data', (chunk) => { output += chunk.toString(); });
@@ -67,6 +67,20 @@ function execCapture(exe, args, timeout = 15000) {
     child.on('error', (error) => finish({ code: -1, output, error }));
     child.on('close', (code) => finish({ code, output }));
   });
+}
+
+// Windows 下 py/python launcher 会再派生子进程，需按进程树结束，避免烧录进程残留占用串口
+function killProcessTree(child) {
+  if (!child || child.killed) return;
+  if (process.platform === 'win32' && child.pid) {
+    try {
+      spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true });
+      return;
+    } catch (error) {
+      // taskkill 不可用时退回直接 kill
+    }
+  }
+  child.kill();
 }
 
 function pythonCandidates() {
@@ -240,11 +254,14 @@ async function handleMessage(message, context) {
       break;
     case 'update': {
       const patch = message.patch || {};
+      let fqbnChanged = false;
       if (typeof patch.port === 'string') state.port = patch.port;
       if (typeof patch.chip === 'string' && esptool.CHIPS.some((c) => c.value === patch.chip)) state.chip = patch.chip;
       if (Number(patch.baud) > 0) state.baud = Number(patch.baud);
       if (typeof patch.fqbn === 'string' && patch.fqbn.trim()) {
-        state.fqbn = patch.fqbn.trim();
+        const next = patch.fqbn.trim();
+        fqbnChanged = next !== state.fqbn;
+        state.fqbn = next;
         projectCache = null;
       }
       if (typeof patch.address === 'string' && Number.isInteger(message.index)) {
@@ -252,6 +269,7 @@ async function handleMessage(message, context) {
         if (target) target.address = patch.address.trim();
       }
       persist(context);
+      if (fqbnChanged) await sendState();
       break;
     }
     case 'addFiles': {
@@ -303,7 +321,7 @@ async function handleMessage(message, context) {
       if (activeChild && busy) {
         stopping = true;
         pushLog('正在停止当前任务…', 'warn');
-        activeChild.kill();
+        killProcessTree(activeChild);
       }
       break;
     case 'installEsptool':
@@ -356,7 +374,7 @@ async function runTask(task) {
     const badAddr = state.files.find((f) => !esptool.isValidAddress(f.address));
     if (badAddr) return rejectTask(task, `烧录地址无效：${badAddr.address || '(空)'}，应为十六进制如 0x10000。`);
   }
-  if (task !== 'info' && !state.port) return rejectTask(task, '请先选择串口（若列表为空，请连接开发板后点击刷新）。');
+  if (!state.port) return rejectTask(task, '请先选择串口（若列表为空，请连接开发板后点击刷新）。');
 
   const info = await resolveEsptool();
   if (!info.ok) {
@@ -488,6 +506,7 @@ async function installEsptool() {
 }
 
 function findArduinoSketchDir(root) {
+  if (!fs.existsSync(root)) return null;
   if (fs.readdirSync(root).some((name) => name.toLowerCase().endsWith('.ino'))) return root;
   const src = path.join(root, 'src');
   if (fs.existsSync(src) && fs.readdirSync(src).some((name) => name.toLowerCase().endsWith('.ino'))) return root;
@@ -708,6 +727,9 @@ async function inspectProject(force = false) {
     return { opened: false, type: null, valid: false, dir: '', label: '', problems: ['未指定工程文件夹：请点击「浏览工程文件夹」选择，或在编辑器中「文件 → 打开文件夹」打开工程。'] };
   }
   const root = current.root;
+  if (!fs.existsSync(root) || !fs.statSync(root).isDirectory()) {
+    return { opened: true, type: null, valid: false, dir: root, source: current.source, label: '', problems: [`工程文件夹不存在：${root}，请重新点击「浏览工程文件夹」选择。`] };
+  }
   const fqbn = state.fqbn || config().get('arduinoFqbn') || 'esp32:esp32:esp32';
   const key = `${root}|${fqbn}`;
   if (!force && projectCache && projectCache.key === key) return projectCache.value;
@@ -719,7 +741,8 @@ async function inspectProject(force = false) {
     problems.push('未识别到工程：当前文件夹中没有 platformio.ini（PlatformIO）、sdkconfig / CMakeLists.txt（ESP-IDF）或 .ino（Arduino）文件。');
   } else if (type === 'arduino') {
     const dirName = path.basename(root);
-    const inoFile = fs.readdirSync(root).find((name) => name.toLowerCase().endsWith('.ino'));
+    const inoDir = fs.readdirSync(root).some((name) => name.toLowerCase().endsWith('.ino')) ? root : path.join(root, 'src');
+    const inoFile = fs.existsSync(inoDir) ? fs.readdirSync(inoDir).find((name) => name.toLowerCase().endsWith('.ino')) : undefined;
     const inoName = inoFile ? inoFile.replace(/\.ino$/i, '') : '';
     label = inoName ? `Arduino 工程 ${inoName}.ino` : 'Arduino 工程';
     if (!inoFile || inoName !== dirName) {
@@ -731,7 +754,7 @@ async function inspectProject(force = false) {
       problems.push(`无法执行 arduino-cli（${cli}）：请确认已安装，或在设置 esp32Flasher.arduinoCliPath 中指定路径。`);
     } else {
       const parts = fqbn.split(':').filter(Boolean);
-      if (parts.length < 2) {
+      if (parts.length < 3) {
         problems.push(`FQBN「${fqbn}」格式无效：应形如 esp32:esp32:esp32（核心:架构:板型）。`);
       } else {
         const coreId = `${parts[0]}:${parts[1]}`;
@@ -751,6 +774,12 @@ async function inspectProject(force = false) {
 }
 
 async function buildAndFlash(selectedTool) {
+  if (busy) {
+    const message = '当前有任务正在执行，请等待完成或先停止后再构建并烧录。';
+    pushLog(message, 'warn');
+    post({ type: 'result', ok: false, task: 'build', message });
+    return;
+  }
   const current = getProjectRoot();
   if (!current) {
     const message = '未指定工程文件夹：请在面板中点击「浏览工程文件夹」选择，或在编辑器中打开工程文件夹。';
@@ -785,7 +814,8 @@ async function buildAndFlash(selectedTool) {
     name = 'Arduino 构建烧录';
     if (!state.port) {
       const message = '使用 Arduino CLI 烧录前请先在面板中选择串口。';
-      pushLog(message, 'warn');
+      pushLog(message, 'error');
+      post({ type: 'result', ok: false, task: 'build', message });
       if (!panelView) vscode.window.showWarningMessage(message);
       return;
     }
@@ -855,7 +885,7 @@ function activate(context) {
 }
 
 function deactivate() {
-  if (activeChild) activeChild.kill();
+  killProcessTree(activeChild);
   extensionContext = null;
 }
 

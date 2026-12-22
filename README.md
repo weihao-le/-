@@ -39,13 +39,13 @@ arduino-cli core install esp32:esp32
 ### VS Code
 
 ```powershell
-code --install-extension out\esp32-flasher-0.5.0.vsix
+code --install-extension out\esp32-flasher-0.5.1.vsix
 ```
 
 ### Trae
 
 ```powershell
-& "D:\software\Trae CN\bin\trae-cn.cmd" --install-extension out\esp32-flasher-0.5.0.vsix
+& "D:\software\Trae CN\bin\trae-cn.cmd" --install-extension out\esp32-flasher-0.5.1.vsix
 ```
 
 也可以在编辑器扩展面板右上角选择「从 VSIX 安装」。

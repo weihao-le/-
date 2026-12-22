@@ -205,6 +205,14 @@ test('扩展端到端冒烟测试（真实 esptool 检测 + 模拟 esptool 烧�
   await waitFor((m) => m.type === 'log' && /未识别到工程/.test(m.line.text), '空工程提示');
   assert.strictEqual(terminalCalls.length, 0);
 
+  // 未选择串口时读取芯片信息应给出明确提示
+  receiveMessage({ type: 'update', patch: { port: '' } });
+  posted.length = 0;
+  receiveMessage({ type: 'chipInfo' });
+  const noPort = await waitFor((m) => m.type === 'result' && m.task === 'info' && m.ok === false, '无串口提示');
+  assert.match(noPort.message, /请先选择串口/);
+  receiveMessage({ type: 'update', patch: { port: 'COM9' } });
+
   // 安装 esptool：探测到可用 Python 后在终端执行 pip 安装
   posted.length = 0;
   receiveMessage({ type: 'installEsptool' });
@@ -228,6 +236,15 @@ test('构建并烧录命令生成', { skip }, async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'esp32-flasher-build-'));
   vscodeStub.workspace.workspaceFolders = [{ uri: { fsPath: tmpDir } }];
 
+  // 工程文件夹不存在时应提示而不是抛异常
+  nextDialog = [{ fsPath: path.join(tmpDir, 'ghost-project') }];
+  posted.length = 0;
+  receiveMessage({ type: 'pickProjectDir' });
+  const ghostState = await waitFor((m) => m.type === 'state' && m.payload.project && m.payload.project.problems.some((p) => /工程文件夹不存在/.test(p)), '不存在的工程文件夹提示');
+  assert.ok(ghostState);
+  receiveMessage({ type: 'clearProjectDir' });
+  await waitFor((m) => m.type === 'state' && m.payload.project && m.payload.project.dir === tmpDir, '恢复使用工作区文件夹');
+
   fs.writeFileSync(path.join(tmpDir, 'platformio.ini'), '[env:esp32dev]\nplatform = espressif32\n');
   posted.length = 0;
   receiveMessage({ type: 'buildFlash', tool: 'auto' });
@@ -247,6 +264,11 @@ test('构建并烧录命令生成', { skip }, async () => {
 
   // 预检：.ino 文件名与文件夹名不一致时应拦截，不生成命令
   fs.writeFileSync(path.join(tmpDir, 'Blink.ino'), 'void setup(){}\nvoid loop(){}\n');
+  // FQBN 少于三段时预检应判定格式无效
+  receiveMessage({ type: 'update', patch: { fqbn: 'esp32:esp32' } });
+  const badFqbn = await waitFor((m) => m.type === 'state' && m.payload.project && m.payload.project.problems.some((p) => /格式无效/.test(p)), 'FQBN 格式校验');
+  assert.ok(badFqbn);
+  receiveMessage({ type: 'update', patch: { fqbn: 'esp32:esp32:esp32s3' } });
   posted.length = 0;
   terminalCalls.length = 0;
   receiveMessage({ type: 'buildFlash', tool: 'auto' });
@@ -264,6 +286,16 @@ test('构建并烧录命令生成', { skip }, async () => {
   const arduinoCmd = terminalCalls.at(-1).command;
   assert.match(arduinoCmd, /arduino-cli(\.exe)?"? compile -u -p COM9 --fqbn esp32:esp32:esp32s3 /);
   assert.ok(arduinoCmd.endsWith(`"${tmpDir}"`), `Arduino 命令应包含工程目录：${arduinoCmd}`);
+
+  // Arduino 烧录缺少串口时应明确失败并提示
+  receiveMessage({ type: 'update', patch: { port: '' } });
+  posted.length = 0;
+  terminalCalls.length = 0;
+  receiveMessage({ type: 'buildFlash', tool: 'auto' });
+  const noPortBuild = await waitFor((m) => m.type === 'result' && m.task === 'build' && m.ok === false && /请先在面板中选择串口/.test(m.message || ''), 'Arduino 缺串口提示');
+  assert.ok(noPortBuild);
+  assert.strictEqual(terminalCalls.length, 0);
+  receiveMessage({ type: 'update', patch: { port: 'COM9' } });
 
   // 手动选择工程文件夹：即使编辑器没有打开任何工作区，也能识别并生成命令
   vscodeStub.workspace.workspaceFolders = [];
