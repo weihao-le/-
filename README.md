@@ -7,7 +7,7 @@
 - **固件烧录**：支持多文件与烧录地址（如 bootloader `0x1000`、分区表 `0x8000`、应用 `0x10000`），根据文件名与芯片型号自动推断地址，可手动修改；实时显示烧录进度与日志。
 - **擦除 Flash**：一键整片擦除。
 - **读取芯片信息**：读取芯片型号与 Flash ID，识别到型号后自动写入芯片型号选择。
-- **构建并烧录**：烧录前先做**工程预检**——识别工程文件夹的工程类型（PlatformIO `platformio.ini` / ESP-IDF `sdkconfig` / Arduino `.ino`）、校验 Arduino 文件夹名与 `.ino` 主文件名一致、确认 arduino-cli 可用且 FQBN 对应核心已安装，全部通过才执行烧录；面板实时显示「✓ 工程检测通过 / ✗ 未通过原因」。**工程文件夹两种指定方式**：面板中点击「浏览工程文件夹」选择任意位置的目录（不依赖编辑器工作区），或直接使用当前打开的文件夹。通过后在集成终端执行 `pio run -t upload`、`idf.py flash` 或 `arduino-cli compile -u`；面板内可直接填写 Arduino 开发板 FQBN，Windows 下会自动定位 `%LOCALAPPDATA%\Programs\arduino-cli\arduino-cli.exe`。
+- **构建并烧录**：烧录前先做**工程预检**——识别工程文件夹的工程类型（PlatformIO `platformio.ini` / ESP-IDF `sdkconfig` / Arduino `.ino`）、校验 Arduino 文件夹名与 `.ino` 主文件名一致、确认 arduino-cli 可用且 FQBN 对应核心已安装，全部通过才执行烧录；**Arduino 构建前还会自动探测开发板实际芯片并校验 FQBN 匹配**（例如板子是 ESP32-S3 而 FQBN 填了 `esp32:esp32:esp32` 时会拦截并提示正确的 FQBN，同串口探测结果缓存），面板实时显示「✓ 工程检测通过 / ✗ 未通过原因」。**工程文件夹两种指定方式**：面板中点击「浏览工程文件夹」选择任意位置的目录（不依赖编辑器工作区），或直接使用当前打开的文件夹。通过后在集成终端执行 `pio run -t upload`、`idf.py flash` 或 `arduino-cli compile -u`；面板内可直接填写 Arduino 开发板 FQBN，Windows 下会自动定位 `%LOCALAPPDATA%\Programs\arduino-cli\arduino-cli.exe`。
 - **环境探测**：依次尝试 `python -m esptool`、`esptool`、`esptool.py` 以及自定义路径，串口列表优先通过 `pyserial` 枚举，Windows 下带 PowerShell 兜底。
 - **常用错误诊断**：端口占用、连接失败（提示 BOOT/EN 时序）、固件缺失、esptool 未安装等给出中文处理建议。
 - **自动安装编译环境**：面板「自动安装编译环境（Arduino CLI + ESP32 核心包）」按钮 / 命令 `ESP32: 自动安装编译环境`——自动下载 Arduino CLI 到 `%LOCALAPPDATA%\Programs\arduino-cli\`、添加 ESP32 开发板索引、更新索引并安装 `esp32:esp32` 核心包；官方 GitHub 下载失败时自动改用 `dl.espressif.com` 镜像预取工具链并校验 SHA-256；已安装时直接提示就绪。
@@ -39,13 +39,13 @@ arduino-cli core install esp32:esp32
 ### VS Code
 
 ```powershell
-code --install-extension out\esp32-flasher-0.5.1.vsix
+code --install-extension out\esp32-flasher-0.6.0.vsix
 ```
 
 ### Trae
 
 ```powershell
-& "D:\software\Trae CN\bin\trae-cn.cmd" --install-extension out\esp32-flasher-0.5.1.vsix
+& "D:\software\Trae CN\bin\trae-cn.cmd" --install-extension out\esp32-flasher-0.6.0.vsix
 ```
 
 也可以在编辑器扩展面板右上角选择「从 VSIX 安装」。

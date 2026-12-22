@@ -2,7 +2,7 @@
   "name": "esp32-flasher",
   "displayName": "ESP32 Flasher 烧录工具",
   "description": "在 VS Code / Trae 中烧录 ESP32、ESP32-S2/S3/C2/C3/C5/C6/H2/P4、ESP8266 等开发板：支持 esptool 固件烧录、擦除 Flash、芯片检测，以及 PlatformIO / ESP-IDF / Arduino CLI 构建并烧录。",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "publisher": "weihao-le",
   "license": "MIT",
   "repository": {

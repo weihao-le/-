@@ -22,6 +22,8 @@ let busy = false;
 let currentTask = null;
 let stopping = false;
 let projectCache = null;
+let probedChipCache = { port: '', chip: null };
+let coreListCache = null;
 
 function config() {
   return vscode.workspace.getConfiguration('esp32Flasher');
@@ -39,6 +41,33 @@ function stripAnsi(text) {
 function chipLabel(value) {
   const hit = esptool.CHIPS.find((c) => c.value === value);
   return hit ? hit.label : value;
+}
+
+// FQBN 板型名映射到 esptool 芯片名（长名优先，避免 esp32 误匹配 esp32s3）
+function boardToChip(board) {
+  const names = esptool.CHIPS.filter((c) => c.value !== 'auto').map((c) => c.value).sort((a, b) => b.length - a.length);
+  const hit = names.find((n) => String(board).toLowerCase().includes(n));
+  return hit || 'esp32';
+}
+
+// 构建烧录前探测开发板芯片型号（同串口结果缓存），用于校验 FQBN 与实际芯片是否匹配
+async function probeChip() {
+  if (!state.port) return null;
+  if (probedChipCache.port === state.port && probedChipCache.chip) return probedChipCache.chip;
+  const info = await resolveEsptool();
+  if (!info.ok) return null;
+  const args = [...info.prefix, ...esptool.buildChipInfoArgs({ major: info.major, chip: 'auto', port: state.port, baud: state.baud })];
+  const res = await execCapture(info.exe, args, 45000);
+  if (res.code !== 0) {
+    pushLog('芯片探测失败（可尝试按住 BOOT 键重试），本次跳过 FQBN 与芯片匹配校验。', 'warn');
+    return null;
+  }
+  const chip = esptool.chipFromOutput(res.output);
+  if (chip) {
+    probedChipCache = { port: state.port, chip };
+    pushLog(`已检测到开发板芯片：${chipLabel(chip)}`, 'success');
+  }
+  return chip;
 }
 
 function execCapture(exe, args, timeout = 15000) {
@@ -250,6 +279,7 @@ async function handleMessage(message, context) {
     case 'refresh':
       esptoolCache = null;
       projectCache = null;
+      coreListCache = null;
       sendState(true);
       break;
     case 'update': {
@@ -453,7 +483,15 @@ async function runTask(task) {
       if (detected) {
         state.chip = detected;
         if (extensionContext) persist(extensionContext);
+        if (state.port) probedChipCache = { port: state.port, chip: detected };
         pushLog(`已识别芯片：${chipLabel(detected)}，后续烧录将使用该型号。`, 'success');
+        const board = ((state.fqbn || '').split(':')[2] || '').toLowerCase();
+        if (board) {
+          const expected = boardToChip(board);
+          if (expected !== detected) {
+            pushLog(`注意：当前 FQBN「${state.fqbn}」对应的芯片为 ${chipLabel(expected)}，与实际芯片 ${chipLabel(detected)} 不匹配，构建烧录前请把 FQBN 改为 esp32:esp32:${detected}。`, 'warn');
+          }
+        }
       } else {
         pushLog('未能从输出中识别芯片型号。', 'warn');
       }
@@ -696,6 +734,7 @@ async function installArduinoEnv() {
     currentTask = null;
     stopping = false;
     projectCache = null;
+    coreListCache = null;
     updateStatusBar('$(circuit-board) ESP32');
     post({ type: 'status', busy: false, task: null });
     sendState();
@@ -749,7 +788,14 @@ async function inspectProject(force = false) {
       problems.push(`工程结构不符合 Arduino 规范：文件夹名「${dirName}」必须与 .ino 主文件名完全一致${inoFile ? `（当前是 ${inoName}.ino）` : ''}，请把两者改成相同名字。`);
     }
     const cli = resolveArduinoCli();
-    const res = await execCapture(cli, ['core', 'list'], 20000);
+    // 核心列表 30 秒内复用，避免每次修改 FQBN 都等待 arduino-cli 冷启动
+    let res;
+    if (coreListCache && Date.now() - coreListCache.time < 30000) {
+      res = { code: 0, output: coreListCache.output };
+    } else {
+      res = await execCapture(cli, ['core', 'list'], 20000);
+      if (res.code === 0) coreListCache = { time: Date.now(), output: res.output };
+    }
     if (res.code !== 0) {
       problems.push(`无法执行 arduino-cli（${cli}）：请确认已安装，或在设置 esp32Flasher.arduinoCliPath 中指定路径。`);
     } else {
@@ -820,9 +866,23 @@ async function buildAndFlash(selectedTool) {
       return;
     }
     const sketchDir = findArduinoSketchDir(root);
+    const fqbn = state.fqbn || cfg.get('arduinoFqbn') || 'esp32:esp32:esp32';
+    // 先探测实际芯片并校验 FQBN，避免固件与开发板型号不匹配
+    const actualChip = await probeChip();
+    if (actualChip) {
+      const board = (fqbn.split(':')[2] || 'esp32').toLowerCase();
+      const expected = boardToChip(board);
+      if (expected !== actualChip) {
+        const message = `开发板芯片为 ${chipLabel(actualChip)}，但 FQBN「${fqbn}」对应的芯片为 ${chipLabel(expected)}，两者不匹配。请把面板中的 FQBN 改为 esp32:esp32:${actualChip} 后重试。`;
+        pushLog(`构建烧录已拦截：${message}`, 'error');
+        post({ type: 'result', ok: false, task: 'build', message });
+        if (!panelView) vscode.window.showWarningMessage(message);
+        return;
+      }
+    }
     let cli = resolveArduinoCli();
     if (/\s/.test(cli) && !/^".*"$/.test(cli)) cli = `"${cli}"`;
-    cmd = `${cli} compile -u -p ${state.port} --fqbn ${state.fqbn || cfg.get('arduinoFqbn') || 'esp32:esp32:esp32'} "${sketchDir}"`;
+    cmd = `${cli} compile -u -p ${state.port} --fqbn ${fqbn} "${sketchDir}"`;
   }
   const terminal = vscode.window.createTerminal({ name, cwd: root });
   terminal.show();

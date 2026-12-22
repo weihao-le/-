@@ -190,6 +190,8 @@ test('扩展端到端冒烟测试（真实 esptool 检测 + 模拟 esptool 烧�
   const stateAfterInfo = await waitFor((m) => m.type === 'state' && m.payload.chip === 'esp32s3', '自动更新芯片型号');
   assert.ok(stateAfterInfo);
   assert.ok(posted.some((m) => m.type === 'log' && /已识别芯片：ESP32-S3/.test(m.line.text)));
+  // FQBN（默认 esp32:esp32:esp32）与识别出的 S3 不匹配时应给出修正提示
+  assert.ok(posted.some((m) => m.type === 'log' && /请把 FQBN 改为 esp32:esp32:esp32s3/.test(m.line.text)), 'FQBN 不匹配提示');
 
   // 擦除 Flash
   posted.length = 0;
@@ -280,7 +282,20 @@ test('构建并烧录命令生成', { skip }, async () => {
   fs.unlinkSync(path.join(tmpDir, 'Blink.ino'));
   const sketchName = path.basename(tmpDir);
   fs.writeFileSync(path.join(tmpDir, `${sketchName}.ino`), 'void setup(){}\nvoid loop(){}\n');
+
+  // FQBN 与实际芯片（模拟 esptool 报 ESP32-S3）不匹配时应拦截并给出正确 FQBN
+  receiveMessage({ type: 'update', patch: { fqbn: 'esp32:esp32:esp32' } });
   posted.length = 0;
+  terminalCalls.length = 0;
+  receiveMessage({ type: 'buildFlash', tool: 'auto' });
+  const chipMismatch = await waitFor((m) => m.type === 'result' && m.task === 'build' && m.ok === false && /两者不匹配/.test(m.message || ''), 'FQBN 芯片不匹配拦截');
+  assert.match(chipMismatch.message, /esp32:esp32:esp32s3/);
+  assert.strictEqual(terminalCalls.length, 0);
+
+  // 改回与芯片匹配的 FQBN 后正常生成命令
+  receiveMessage({ type: 'update', patch: { fqbn: 'esp32:esp32:esp32s3' } });
+  posted.length = 0;
+  terminalCalls.length = 0;
   receiveMessage({ type: 'buildFlash', tool: 'auto' });
   await waitFor((m) => m.type === 'log' && /已在终端执行.*Arduino/.test(m.line.text), 'Arduino 命令');
   const arduinoCmd = terminalCalls.at(-1).command;
