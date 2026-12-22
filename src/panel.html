@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src {{cspSource}}; script-src 'nonce-{{nonce}}';" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="stylesheet" href="{{css}}" />
+  <title>ESP32 烧录</title>
+</head>
+
+<body>
+  <header class="header">
+    <span class="title">ESP32 烧录</span>
+    <div class="header-right">
+      <span id="esptoolStatus" class="pill">检测中…</span>
+      <button id="refreshBtn" class="icon-btn" title="重新检测 esptool 并扫描串口">刷新</button>
+    </div>
+  </header>
+
+  <div id="notFoundBanner" class="banner hidden">
+    <div>未检测到 esptool，安装后才能烧录。</div>
+    <div class="banner-actions">
+      <button id="installBtn" class="btn small">安装 esptool (pip)</button>
+      <button id="settingsBtn" class="btn small secondary">打开设置</button>
+    </div>
+  </div>
+
+  <main class="content">
+    <section class="card">
+      <div class="card-title">设备连接</div>
+      <div class="field">
+        <span class="field-label">串口</span>
+        <div class="row">
+          <select id="portSelect"></select>
+          <button id="portRefreshBtn" class="btn small secondary" title="重新扫描串口">刷新</button>
+        </div>
+      </div>
+      <div class="field-grid">
+        <div class="field">
+          <span class="field-label">芯片型号</span>
+          <select id="chipSelect"></select>
+        </div>
+        <div class="field">
+          <span class="field-label">波特率</span>
+          <select id="baudSelect"></select>
+        </div>
+      </div>
+      <div class="hint">找不到串口？请确认数据线支持数据传输并已安装驱动，然后点击“刷新”。</div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <span class="card-title">固件文件</span>
+        <div class="head-actions">
+          <button id="addFileBtn" class="btn small secondary">添加固件</button>
+          <button id="clearFilesBtn" class="btn small ghost">清空</button>
+        </div>
+      </div>
+      <div id="fileList" class="file-list"></div>
+      <div id="emptyFiles" class="empty">尚未添加固件。合并固件通常烧录到 0x0；ESP32 的 bootloader 在 0x1000，分区表在 0x8000，应用在 0x10000。点击文件名可更换固件，地址可手动修改。</div>
+    </section>
+
+    <section class="card">
+      <div class="actions">
+        <button id="flashBtn" class="btn primary">烧录</button>
+        <button id="eraseBtn" class="btn secondary">擦除 Flash</button>
+        <button id="chipInfoBtn" class="btn secondary">读取芯片信息</button>
+        <button id="stopBtn" class="btn danger hidden">停止</button>
+      </div>
+      <div id="progressWrap" class="progress-wrap hidden">
+        <div class="progress-track">
+          <div id="progressBar" class="progress-bar"></div>
+        </div>
+        <div id="progressText" class="progress-text"></div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-title">构建并烧录</div>
+      <div id="projectStatus" class="project-status">正在检测工程…</div>
+      <div class="row">
+        <button id="pickDirBtn" class="btn small secondary">浏览工程文件夹…</button>
+        <button id="clearDirBtn" class="btn small ghost hidden">改用当前打开的文件夹</button>
+      </div>
+      <div class="hint">不强制在编辑器中打开工程：点击「浏览工程文件夹」可直接选择任意位置的工程目录（默认优先检测手动选择的文件夹，未选择时检测当前打开的文件夹）。</div>
+      <div class="row">
+        <button id="installEnvBtn" class="btn small secondary">自动安装编译环境（Arduino CLI + ESP32 核心包）</button>
+      </div>
+      <div class="hint">首次使用或换电脑时点击：自动下载 Arduino CLI、添加 ESP32 开发板索引并安装 esp32:esp32 核心包；已安装时会直接提示就绪。</div>
+      <div class="row">
+        <select id="toolSelect">
+          <option value="auto">自动识别工程类型</option>
+          <option value="platformio">PlatformIO</option>
+          <option value="idf">ESP-IDF</option>
+          <option value="arduino">Arduino CLI</option>
+        </select>
+        <button id="buildBtn" class="btn secondary">在终端中构建并烧录</button>
+      </div>
+      <div class="field">
+        <span class="field-label">Arduino 开发板 (FQBN)</span>
+        <input type="text" id="fqbnInput" spellcheck="false" title="例如 esp32:esp32:esp32、esp32:esp32:esp32s3、esp32:esp32:esp32c3" />
+      </div>
+      <div class="hint">打开集成终端执行 pio / idf.py / arduino-cli：当前文件夹含 .ino 时选 Arduino CLI 即可编译并烧录，常用 FQBN 为 esp32:esp32:esp32（ESP32）、esp32:esp32:esp32s3、esp32:esp32:esp32c3。</div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <span class="card-title">输出日志</span>
+        <button id="clearLogBtn" class="btn small ghost">清空</button>
+      </div>
+      <pre id="logView" class="log-view"></pre>
+    </section>
+  </main>
+
+  <script nonce="{{nonce}}" src="{{js}}"></script>
+</body>
+
+</html>
